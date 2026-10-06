@@ -3,10 +3,19 @@
 All notable changes to this plugin are documented here.
 Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · versioning: [SemVer](https://semver.org/).
 
-## [0.2.1] — 2026-09-30
+## [0.2.1] — 2026-10-06
+
+Verified on DSH desktop **0.2.0-rc.2** (Windows).
+
+### Fixed
+
+- The session menu row now passes its glyph through `MenuItemButton`'s `icon` prop instead of as children. Children are wrapped whole in the label span, so the glyph previously lost the primitive's 14x14 optical box, the row's flex gap and the shared icon colour — the row sat tight against its text, oversized at 16px and baseline-aligned beside the shipped rows.
+- The row is now destructive through the primitive's `danger` prop. The previous `style` object was silently discarded (`MenuItemButton` forwards no owner `style` to its button), so the promised red text, red icon and danger hover fill never rendered.
+- The row uses the shipped 1px-stroke outline trash glyph (`IconTrashOutlineRegular`, with `IconTrashOutlineMedium` / `IconTrashOutline` as fallbacks) so its stroke weight matches the neighbouring rows; the inline filled glyph stays as the no-primitives fallback and is now 14px.
 
 ### Changed
 
+- `verify/verify.mjs` now loads the browser half a second time with a `MenuItemButton` stand-in and asserts the row's contract: glyph in the `icon` seat, `danger: true`, no owner `style`, label as the only child. Both this guard and the label check fail against the pre-fix code.
 - README install instructions now name the real repository (`github:WovenJunct/dsh-plugin-simple-delete-session`) instead of a placeholder user.
 
 ## [0.2.0] — 2026-09-30

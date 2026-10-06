@@ -211,7 +211,23 @@ await section('browser half: evaluates inside a module-loader stub', async () =>
   // so rendering the menu row cannot shift the dialog's hook slots.
   const hookState = new Map()
   let activeComponent = 'root'
-  const React = {
+  /** Primitives handed to the bundle; a later load swaps in the menu primitive. */
+  const shellPrimitives = {}
+  /** Props the plugin passed to the shipped `MenuItemButton`, captured per render. */
+  const menuItemCalls = []
+  /**
+   * A stand-in for the shipped `MenuItemButton`: it records the props the plugin
+   * passes and only renders what that primitive actually consumes (`icon` in its
+   * own seat, `children` as the label) — a `style` prop is deliberately ignored,
+   * exactly like the real one.
+   */
+  function MenuItemButtonStub(props) {
+    menuItemCalls.push(props)
+    return { type: 'menuitemstub', props, children: props.children }
+  }
+  const OutlineTrashStub = () => ({ type: 'iconstub', props: {}, children: [] })
+
+  const createReact = () => ({
     // Function components are inlined so the test can walk the produced tree
     // and invoke a real click handler. `useEffect` runs inline once per render,
     // which is enough to install the dialog's window listener.
@@ -239,7 +255,7 @@ await section('browser half: evaluates inside a module-loader stub', async () =>
     useRef: (value) => ({ current: value }),
     useCallback: (fn) => fn,
     useMemo: (fn) => fn(),
-  }
+  })
   /** Render one registered component with a fresh hook cursor. */
   const renderComponent = (component) => {
     const state = hookState.get(component.name || 'anonymous')
@@ -252,28 +268,38 @@ await section('browser half: evaluates inside a module-loader stub', async () =>
       activeComponent = previous
     }
   }
-  const stub = {
-    load: (entry) => {
-      loaded.push(entry.id)
-      const exports = entry.factory((name) => {
-        if (name === 'react') return React
-        if (name === '@deepseek-ai/dsh-client-ui-primitives') return {}
-        throw new Error(`unexpected require: ${name}`)
-      })
-      registered.push(exports)
-    },
-  }
-  globalThis.window = {
-    __ModuleLoader__: stub,
-    addEventListener: (name, handler) => { listeners[name] = handler },
-    removeEventListener: () => {},
-    dispatchEvent: () => {},
-  }
-  try {
+  /**
+   * Evaluate the bundle once under a fresh module scope.
+   *
+   * `primitives` is captured by the factory at load time, so a second call is
+   * needed to exercise a shell that ships the menu primitive.
+   */
+  const loadBundle = (primitives) => {
+    const React = createReact()
+    const stub = {
+      load: (entry) => {
+        loaded.push(entry.id)
+        const exports = entry.factory((name) => {
+          if (name === 'react') return React
+          if (name === '@deepseek-ai/dsh-client-ui-primitives') return primitives
+          throw new Error(`unexpected require: ${name}`)
+        })
+        registered.push(exports)
+      },
+    }
+    globalThis.window = {
+      __ModuleLoader__: stub,
+      addEventListener: (name, handler) => { listeners[name] = handler },
+      removeEventListener: () => {},
+      dispatchEvent: () => {},
+    }
     // eslint-disable-next-line no-eval -- the bundle is a classic browser script
     ;(0, eval)(source)
+    return registered[registered.length - 1]
+  }
+  try {
+    const plugin = loadBundle(shellPrimitives)
     check('registered exactly one bundle', loaded.length === 1 && loaded[0] === 'dsh-plugin-simple-delete-session')
-    const plugin = registered[0]
     check('bundle exports apply()', typeof plugin?.apply === 'function')
     check('bundle declares the slots dependency', Array.isArray(plugin?.inject) && plugin.inject.includes('slots'))
 
@@ -422,6 +448,39 @@ await section('browser half: evaluates inside a module-loader stub', async () =>
     uiTickedButtons[uiTickedButtons.length - 1].props.onClick()
     await new Promise((resolve) => setTimeout(resolve, 20))
     check('uiWorkspace.openSession is used when the shell provides it', viaWorkspace.includes(previousId))
+
+    // ---- menu row rendering against the shipped primitive -------------------
+    // `MenuItemButton` renders a leading glyph ONLY from its `icon` prop (inside
+    // the 14x14 optical box that also collects the row's flex gap and the shared
+    // icon colour) and takes its destructive styling ONLY from `danger`. It never
+    // forwards an owner `style` to the button. Passing the glyph as a child, or
+    // trying to colour the row with `style`, silently produces a misaligned,
+    // non-red row — the regression this section guards.
+    const menuPlugin = loadBundle({
+      MenuItemButton: MenuItemButtonStub,
+      IconTrashOutlineRegular: OutlineTrashStub,
+    })
+    const menuComponents = {}
+    menuPlugin.apply({
+      get: (name) => (name === 'slots'
+        ? { inject: (key, callback) => callback(), register: (entry, component) => { menuComponents[entry.name] = component; return () => {} } }
+        : name === 'locale' ? { register: () => {}, getLocale: () => ({ id: 'zh' }), subscribe: () => () => {} } : undefined),
+    })
+    const menuRow = menuComponents['sidebar.workspaces.session.menu.item']
+    check('the menu slot registers a component on a primitives-capable shell', typeof menuRow === 'function')
+    menuItemCalls.length = 0
+    const rowTree = menuRow({ sessionId: deletedId, displayTitle: 'Demo', useMenuOpenState: () => [true, () => {}] })
+    const call = menuItemCalls[0]
+    check('the menu row renders through the shipped MenuItemButton', call !== undefined)
+    check('the glyph is passed as the primitive icon seat, not as a child',
+      call?.icon !== undefined && Array.isArray(call?.children))
+    check('the row does not smuggle the label into the icon seat',
+      call?.icon?.type === 'iconstub' || call?.icon?.type === 'svg')
+    check('the destructive row uses the primitive danger prop', call?.danger === true)
+    check('no owner style is passed (the primitive would discard it)', call?.style === undefined)
+    check('the row keeps opening its own group', call?.separatorBefore === true)
+    check('the label is the row text', typeof call?.children?.[0] === 'string' && call.children[0].length > 0)
+    check('the rendered row is the primitive output', rowTree?.type === 'menuitemstub')
   } finally {
     delete globalThis.window
     delete globalThis.fetch

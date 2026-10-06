@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-simple-delete-session",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DeepSeek Harness (DSH) plugin: permanently delete a workspace session from the sidebar session menu, with a two-step confirmation. 彻底删除 DSH 工作区会话（侧边栏会话菜单 → 删除会话，二次确认，不可恢复）。",
   "type": "module",
   "license": "MIT",
